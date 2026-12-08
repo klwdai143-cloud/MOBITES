@@ -1,0 +1,232 @@
+<roblox version="4">
+<Item class="Workspace" referent="W"><Properties><string name="Name">Workspace</string></Properties>
+<Item class="Part" referent="B"><Properties><string name="Name">Baseplate</string><bool name="Anchored">true</bool><bool name="Locked">true</bool>
+<Vector3 name="size"><X>512</X><Y>4</Y><Z>512</Z></Vector3>
+<CoordinateFrame name="CFrame"><X>0</X><Y>-2</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame></Properties></Item>
+<Item class="SpawnLocation" referent="S"><Properties><string name="Name">Spawn</string><bool name="Anchored">true</bool>
+<Vector3 name="size"><X>8</X><Y>1</Y><Z>8</Z></Vector3>
+<CoordinateFrame name="CFrame"><X>0</X><Y>0.5</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame></Properties></Item>
+</Item>
+<Item class="ServerScriptService" referent="SSS"><Properties><string name="Name">ServerScriptService</string></Properties>
+<Item class="Script" referent="SV"><Properties><string name="Name">StudioServer</string><ProtectedString name="Source"><![CDATA[
+local Http = game:GetService("HttpService")
+local DSS = game:GetService("DataStoreService")
+local RS = game:GetService("ReplicatedStorage")
+
+local AI_URL = "" -- ضع رابط سيرفرك هنا
+local MAX = 500
+local MATS = {"Plastic","Wood","Brick","Grass","Metal","Neon","Glass","Concrete"}
+
+local remote = Instance.new("RemoteFunction")
+remote.Name = "StudioRemote"
+remote.Parent = RS
+local builds = Instance.new("Folder")
+builds.Name = "Builds"
+builds.Parent = workspace
+local lastAI, lastData = {}, {}
+
+local function folder(p)
+	local f = builds:FindFirstChild(tostring(p.UserId))
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = tostring(p.UserId)
+		f.Parent = builds
+	end
+	return f
+end
+
+local function num(v, lo, hi, d)
+	if type(v) ~= "number" or v ~= v then return d end
+	return math.clamp(v, lo, hi)
+end
+
+local function make(p, t)
+	local f = folder(p)
+	if #f:GetChildren() >= MAX or type(t) ~= "table" then return end
+	local c = type(t.color) == "table" and t.color or {}
+	local r = type(t.rot) == "table" and t.rot or {}
+	local part = Instance.new("Part")
+	part.Anchored = t.anchored ~= false
+	part.Size = Vector3.new(num(t.sx,0.2,200,4), num(t.sy,0.2,200,4), num(t.sz,0.2,200,4))
+	part.CFrame = CFrame.new(num(t.x,-250,250,0), num(t.y,0,300,5), num(t.z,-250,250,0))
+		* CFrame.fromOrientation(math.rad(num(r[1],-360,360,0)), math.rad(num(r[2],-360,360,0)), math.rad(num(r[3],-360,360,0)))
+	part.Color = Color3.fromRGB(num(c[1],0,255,160), num(c[2],0,255,160), num(c[3],0,255,160))
+	part.Material = Enum.Material[table.find(MATS, t.material) and t.material or "Plastic"]
+	part.Parent = f
+	return part
+end
+
+local function serialize(f)
+	local list = {}
+	for _, p in f:GetChildren() do
+		local a, b, c = p.CFrame:ToOrientation()
+		table.insert(list, {x=p.Position.X, y=p.Position.Y, z=p.Position.Z,
+			sx=p.Size.X, sy=p.Size.Y, sz=p.Size.Z, anchored=p.Anchored, material=p.Material.Name,
+			rot={math.deg(a), math.deg(b), math.deg(c)},
+			color={math.round(p.Color.R*255), math.round(p.Color.G*255), math.round(p.Color.B*255)}})
+	end
+	return list
+end
+
+remote.OnServerInvoke = function(player, action, a, b, c)
+	local f = folder(player)
+	if action == "add" then
+		local char = player.Character
+		if not char then return end
+		local pos = char:GetPivot() * Vector3.new(0, 0, -10)
+		return make(player, {x=pos.X, y=pos.Y, z=pos.Z})
+	elseif action == "save" or action == "load" then
+		if os.clock() - (lastData[player] or -10) < 6 then return "انتظر قليلا" end
+		lastData[player] = os.clock()
+		local ok, res = pcall(function()
+			local store = DSS:GetDataStore("MobileStudio_v1")
+			if action == "save" then
+				store:SetAsync(tostring(player.UserId), serialize(f))
+				return nil
+			end
+			return store:GetAsync(tostring(player.UserId))
+		end)
+		if not ok then return "فشل: تأكد أن اللعبة منشورة" end
+		if action == "save" then return "تم الحفظ" end
+		if not res then return "لا يوجد حفظ" end
+		f:ClearAllChildren()
+		for _, t in res do make(player, t) end
+		return "تم التحميل"
+	elseif action == "ai" then
+		if AI_URL == "" then return "السيرفر غير مربوط بعد" end
+		if type(a) ~= "string" or #a > 300 then return "الوصف طويل" end
+		if os.clock() - (lastAI[player] or -30) < 15 then return "انتظر قليلا" end
+		lastAI[player] = os.clock()
+		local ok, data = pcall(function()
+			return Http:JSONDecode(Http:PostAsync(AI_URL, Http:JSONEncode({prompt=a})))
+		end)
+		if not ok or type(data) ~= "table" or type(data.parts) ~= "table" then return "فشل طلب AI" end
+		for i = 1, math.min(#data.parts, 150) do make(player, data.parts[i]) end
+		return "تم البناء"
+	end
+
+	-- بقية الأوامر على قطعة يملكها اللاعب فقط
+	if typeof(a) ~= "Instance" or a.Parent ~= f then return end
+	if action == "delete" then
+		a:Destroy()
+	elseif action == "copy" then
+		if #f:GetChildren() >= MAX then return end
+		local n = a:Clone()
+		n.CFrame += Vector3.new(0, a.Size.Y, 0)
+		n.Parent = f
+		return n
+	elseif action == "color" then
+		a.Color = Color3.fromHSV(math.random(), 0.7, 0.9)
+	elseif action == "material" then
+		a.Material = Enum.Material[MATS[(table.find(MATS, a.Material.Name) or 0) % #MATS + 1]]
+	elseif action == "anchor" then
+		a.Anchored = not a.Anchored
+		return a.Anchored and "مثبت" or "غير مثبت"
+	elseif typeof(b) == "Vector3" and (c == -1 or c == 1) then
+		if b ~= Vector3.xAxis and b ~= Vector3.yAxis and b ~= Vector3.zAxis then return end
+		if action == "move" then
+			local p = a.Position + b * c
+			if math.abs(p.X) <= 250 and p.Y >= 0 and p.Y <= 300 and math.abs(p.Z) <= 250 then a.CFrame += b * c end
+		elseif action == "size" then
+			a.Size = (a.Size + b * c):Max(Vector3.one):Min(Vector3.one * 200)
+		elseif action == "rotate" then
+			a.CFrame *= CFrame.fromAxisAngle(b, math.rad(15 * c))
+		end
+	end
+end
+]]></ProtectedString></Properties></Item>
+</Item>
+<Item class="StarterGui" referent="SG"><Properties><string name="Name">StarterGui</string></Properties>
+<Item class="LocalScript" referent="CL"><Properties><string name="Name">StudioClient</string><ProtectedString name="Source"><![CDATA[
+local player = game:GetService("Players").LocalPlayer
+local UIS = game:GetService("UserInputService")
+local remote = game:GetService("ReplicatedStorage"):WaitForChild("StudioRemote")
+
+local gui = Instance.new("ScreenGui")
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+local selected, mode = nil, "move"
+local box = Instance.new("SelectionBox")
+box.LineThickness = 0.08
+box.Parent = gui
+
+local function select(p)
+	selected = p
+	box.Adornee = p
+end
+
+local function panel(pos, size, cell)
+	local f = Instance.new("Frame")
+	f.Position, f.Size, f.BackgroundTransparency = pos, size, 1
+	f.Parent = gui
+	local g = Instance.new("UIGridLayout")
+	g.CellSize, g.SortOrder = cell, Enum.SortOrder.LayoutOrder
+	g.Parent = f
+	return f
+end
+
+local function button(parent, text, fn)
+	local b = Instance.new("TextButton")
+	b.Text, b.TextScaled = text, true
+	b.BackgroundColor3, b.TextColor3 = Color3.fromRGB(35,38,48), Color3.new(1,1,1)
+	b.LayoutOrder = #parent:GetChildren()
+	b.Parent = parent
+	b.Activated:Connect(function() fn(b) end)
+	return b
+end
+
+local status = Instance.new("TextLabel")
+status.Size, status.Position = UDim2.fromScale(0.3, 0.07), UDim2.fromScale(0.35, 0.16)
+status.BackgroundTransparency, status.TextScaled = 1, true
+status.TextColor3, status.TextStrokeTransparency = Color3.new(1,1,1), 0
+status.Text = ""
+status.Parent = gui
+
+local function send(action, ...)
+	local r = remote:InvokeServer(action, ...)
+	if type(r) == "string" then status.Text = r end
+	return r
+end
+
+local top = panel(UDim2.fromScale(0.2, 0.02), UDim2.fromScale(0.6, 0.12), UDim2.fromScale(0.19, 0.48))
+button(top, "➕ قطعة", function() local p = send("add") if p then select(p) end end)
+button(top, "📄 نسخ", function() if selected then local p = send("copy", selected) if p then select(p) end end end)
+for _, v in {{"🗑 حذف","delete"},{"🎨 لون","color"},{"🧱 خامة","material"},{"📌 تثبيت","anchor"}} do
+	button(top, v[1], function() if selected then send(v[2], selected) end end)
+end
+button(top, "💾 حفظ", function() send("save") end)
+button(top, "📂 تحميل", function() select(nil) send("load") end)
+
+local side = panel(UDim2.fromScale(0.01, 0.2), UDim2.fromScale(0.22, 0.4), UDim2.fromScale(0.48, 0.23))
+local names = {move="تحريك", size="حجم", rotate="تدوير"}
+button(side, names[mode], function(b)
+	mode = mode == "move" and "size" or mode == "size" and "rotate" or "move"
+	b.Text = names[mode]
+end)
+button(side, "❌ إلغاء", function() select(nil) end)
+for _, axis in {{"X",Vector3.xAxis},{"Y",Vector3.yAxis},{"Z",Vector3.zAxis}} do
+	for _, d in {-1, 1} do
+		button(side, axis[1] .. (d == 1 and " +" or " -"), function()
+			if selected then send(mode, selected, axis[2], d) end
+		end)
+	end
+end
+
+local input = Instance.new("TextBox")
+input.Size, input.Position = UDim2.fromScale(0.3, 0.08), UDim2.fromScale(0.3, 0.88)
+input.PlaceholderText, input.Text, input.TextScaled = "اكتب: ابنِ بيت خشبي", "", true
+input.ClearTextOnFocus = false
+input.Parent = gui
+local ai = panel(UDim2.fromScale(0.61, 0.88), UDim2.fromScale(0.1, 0.08), UDim2.fromScale(1, 1))
+button(ai, "🤖 AI", function() status.Text = "..." send("ai", input.Text) end)
+
+UIS.TouchTapInWorld:Connect(function(pos, processed)
+	if processed then return end
+	local ray = workspace.CurrentCamera:ViewportPointToRay(pos.X, pos.Y)
+	local hit = workspace:Raycast(ray.Origin, ray.Direction * 1000)
+	local mine = workspace:WaitForChild("Builds"):FindFirstChild(tostring(player.UserId))
+	if hit and mine and hit.Instance.Parent == mine then select(hit.Instance) end
+end)
+]]></ProtectedString></Properties></Item>
+</Item>
+</roblox>
